@@ -378,6 +378,14 @@ def send_dispatch(entity, entity_id, from_id, sent_by, to_id=None):
           (entity, entity_id, from_id, target['id'], sent_by), one=True, w=True)
     return r['id']
 
+def send_dispatch_all(entity, entity_id, from_id, sent_by):
+    ids = []
+    for t in send_targets(office_row(from_id)):
+        did = send_dispatch(entity, entity_id, from_id, sent_by, t['id'])
+        if did:
+            ids.append(did)
+    return ids
+
 def send_submission(entity, entity_id, user, office_entity_id=None):
     def uv(name):
         key = 'office_id' if name == 'office' else name
@@ -433,6 +441,19 @@ def ensure_tables():
         q("ALTER TABLE period_targets ADD COLUMN IF NOT EXISTS achieved NUMERIC NOT NULL DEFAULT 0", w=True)
     except Exception:
         pass
+    for stmt in [
+        "ALTER TABLE period_targets ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'draft'",
+        "ALTER TABLE period_targets DROP CONSTRAINT IF EXISTS period_targets_status_check",
+        "ALTER TABLE period_targets ADD CONSTRAINT period_targets_status_check CHECK(status IN('draft','pending','approved','rejected'))",
+        "ALTER TABLE period_targets ADD COLUMN IF NOT EXISTS submitted_by INT REFERENCES users(id)"
+    ]:
+        try:
+            q(stmt, w=True)
+        except Exception:
+            try:
+                db().rollback()
+            except Exception:
+                pass
     for stmt in [
         "ALTER TABLE annual_plans ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'draft'",
         "ALTER TABLE activities ADD COLUMN IF NOT EXISTS weight NUMERIC NOT NULL DEFAULT 0",
@@ -837,83 +858,76 @@ def performance():
     ensure_tables()
     if request.method == 'POST':
         f = request.form
-        if f.get('do') in ('daily', 'daily_delete'):
-            old = q("SELECT * FROM daily_performances WHERE id=%s", (f.get('id'),), one=True) if f.get('id') else None
-            if f['do'] == 'daily_delete':
-                if not old or old['status'] == 'approved' or not may_manage(old['submitted_by']):
-                    abort(403)
-                q("DELETE FROM daily_performances WHERE id=%s", (old['id'],), w=True)
-                audit('daily_delete', str(old['id']))
-                return redirect(url_for('performance', period='daily'))
-            if not f.get('activity_id') or not f.get('perf_date') or not f.get('quantity'):
-                abort(400)
+        do = f.get('do')
+        if do not in ('perf_save', 'perf_submit', 'perf_delete'):
+            abort(400)
+        view = f.get('view', 'daily')
+        if view not in ('monthly', 'quarterly', 'weekly', 'daily'):
+            abort(400)
+        pid = f.get('id')
+        row = q("""SELECT pt.*,a.assigned_to,a.created_by FROM period_targets pt
+            JOIN activities a ON a.id=pt.activity_id WHERE pt.id=%s""",
+            (pid,), one=True) if (pid or '').isdigit() else None
+        if pid and not row:
+            abort(404)
+        if row:
+            activity_id, period_start, target, achieved = row['activity_id'], row['period_start'], row['target'], row['achieved']
+        else:
             try:
-                perf_date = datetime.strptime(f['perf_date'], '%Y-%m-%d').date()
-                quantity = Decimal(f['quantity'])
-                if not quantity.is_finite() or quantity < 0:
+                activity_id = int(f['activity_id'])
+                target = Decimal(f['target'])
+                period_start = datetime.strptime(f['period_start'], '%Y-%m-%d').date()
+                if view == 'monthly' and period_start.day != 1:
                     abort(400)
-            except (ValueError, InvalidOperation):
-                abort(400)
-            action = f.get('action', 'submit')
-            if action not in ('draft', 'submit'):
-                abort(400)
-            if old and (old['status'] == 'approved' or not may_manage(old['submitted_by'])):
-                abort(403)
-            a = q("SELECT assigned_to,created_by FROM activities WHERE id=%s", (f['activity_id'],), one=True)
-            if not a or not may_manage(a['assigned_to'], a['created_by']):
-                abort(403)
-            rid = old['id'] if old else 0
-            if q("SELECT id FROM daily_performances WHERE activity_id=%s AND perf_date=%s AND id<>%s",
-                 (f['activity_id'], perf_date, rid), one=True):
-                abort(400)
-            status, is_draft = ('draft', True) if action == 'draft' else ('pending', False)
-            if old:
-                q("""UPDATE daily_performances SET activity_id=%s,perf_date=%s,quantity=%s,notes=%s,status=%s,is_draft=%s
-                     WHERE id=%s""",
-                  (f['activity_id'], perf_date, quantity, f.get('notes', ''), status, is_draft, old['id']), w=True)
-                rid = old['id']
-            else:
-                r = q("""INSERT INTO daily_performances(activity_id,perf_date,quantity,notes,submitted_by,status,is_draft)
-                         VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                      (f['activity_id'], perf_date, quantity, f.get('notes', ''), current_user.id, status, is_draft), one=True, w=True)
-                rid = r['id']
-            file = request.files.get('evidence')
-            if file and file.filename:
-                n = f"{rid}_{secure_filename(file.filename)}"
-                file.save(os.path.join(UP, n))
-                q("INSERT INTO evidences(daily_id,filename,path) VALUES(%s,%s,%s)", (rid, file.filename, n), w=True)
-            audit('daily_entry_draft' if is_draft else 'daily_entry', str(rid))
-            if not is_draft:
-                send_submission('performance', rid, current_user, int(f['activity_id']))
-            return redirect(url_for('performance', period='daily'))
-        if f.get('do') == 'achieved':
-            view = f.get('view', 'monthly')
-            if view not in ('monthly', 'quarterly', 'weekly', 'daily'):
-                abort(400)
-            for key in f:
-                if not key.startswith('achieved_'):
-                    continue
-                raw = (f.get(key) or '').strip()
-                if raw == '':
-                    continue
-                try:
-                    pid = int(key[len('achieved_'):])
-                    value = Decimal(raw)
-                except (ValueError, InvalidOperation):
+                if view == 'quarterly' and (period_start.day != 1 or (period_start.month - 1) % 3):
                     abort(400)
-                if not value.is_finite() or value < 0:
+                if view == 'weekly':
+                    period_start -= timedelta(days=period_start.weekday())
+                if not target.is_finite() or target < 0:
                     abort(400)
-                owners = q("""SELECT a.assigned_to,a.created_by FROM period_targets pt
-                    JOIN activities a ON a.id=pt.activity_id WHERE pt.id=%s AND pt.period_type=%s""", (pid, view), one=True)
-                if not owners or not may_manage(owners['assigned_to'], owners['created_by']):
-                    abort(403)
-                q("""UPDATE period_targets pt SET achieved=%s
-                     FROM activities a
-                      WHERE a.id=pt.activity_id AND pt.id=%s AND pt.period_type=%s""",
-                    (value, pid, view), w=True)
-            audit('period_achieved', view)
+            except (KeyError, ValueError, InvalidOperation, TypeError):
+                abort(400)
+        if do == 'perf_save' or (do == 'perf_submit' and not row):
+            try:
+                achieved = Decimal(f['achieved'])
+                if not achieved.is_finite() or achieved < 0:
+                    abort(400)
+            except (KeyError, ValueError, InvalidOperation, TypeError):
+                abort(400)
+        a = q("SELECT assigned_to,created_by FROM activities WHERE id=%s", (activity_id,), one=True)
+        if not a or not may_manage(a['assigned_to'], a['created_by']):
+            abort(403)
+        if row and row['status'] not in ('draft', 'rejected'):
+            abort(403)
+        if do == 'perf_delete':
+            q("DELETE FROM period_targets WHERE id=%s", (row['id'],), w=True)
+            if view == 'daily':
+                q("""DELETE FROM daily_performances WHERE activity_id=%s AND perf_date=%s
+                     AND status IN ('draft','rejected','pending')""", (activity_id, period_start), w=True)
+            audit('performance_delete', str(row['id']))
             return redirect(url_for('performance', period=view))
-        abort(400)
+        status = 'draft' if do == 'perf_save' else 'pending'
+        r = q("""INSERT INTO period_targets(activity_id,period_type,period_start,target,achieved,status,submitted_by,created_by)
+                 VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+                 ON CONFLICT(activity_id,period_type,period_start)
+                 DO UPDATE SET target=EXCLUDED.target,achieved=EXCLUDED.achieved,status=EXCLUDED.status,
+                     submitted_by=EXCLUDED.submitted_by
+                 RETURNING id""",
+              (activity_id, view, period_start, target, achieved, status, current_user.id, current_user.id), one=True, w=True)
+        if view == 'daily':
+            dp = q("SELECT id,status FROM daily_performances WHERE activity_id=%s AND perf_date=%s",
+                   (activity_id, period_start), one=True)
+            if dp and dp['status'] in ('draft', 'rejected', 'pending'):
+                q("UPDATE daily_performances SET quantity=%s,status=%s,submitted_by=%s WHERE id=%s",
+                  (achieved, status, current_user.id, dp['id']), w=True)
+            elif not dp:
+                q("""INSERT INTO daily_performances(activity_id,perf_date,quantity,submitted_by,status,is_draft)
+                     VALUES(%s,%s,%s,%s,%s,%s)""",
+                  (activity_id, period_start, achieved, current_user.id, status, status == 'draft'), w=True)
+        if do == 'perf_submit' and current_user.office:
+            send_dispatch_all('performance', activity_id, current_user.office, current_user.id)
+        audit('performance_save' if do == 'perf_save' else 'performance_submit', f"{r['id']}:{view}")
+        return redirect(url_for('performance', period=view, edit=r['id'] if do == 'perf_save' else None))
     period = request.args.get('period', 'daily')
     if period not in ('annual', 'monthly', 'quarterly', 'weekly', 'daily'):
         period = 'daily'
@@ -921,9 +935,9 @@ def performance():
     scope = (current_user.id, current_user.id, own_only)
     period_rows = []
     if period != 'annual':
-        period_rows = q("""SELECT pt.id,pt.period_type,pt.period_start,pt.target,pt.achieved,
-            a.title,a.unit,a.weight,a.annual_target,a.assigned_to AS assigned_to_id,a.created_by AS created_by_id,
-            u.full_name AS assigned_to,
+        period_rows = q("""SELECT pt.id,pt.activity_id,pt.period_type,pt.period_start,pt.target,pt.achieved,
+            pt.status,pt.submitted_by,a.title,a.unit,a.weight,a.annual_target,
+            a.assigned_to AS assigned_to_id,a.created_by AS created_by_id,u.full_name AS assigned_to,
             COALESCE(NULLIF(a.past_year_performance,0), (SELECT SUM(d.quantity) FROM daily_performances d
                 WHERE d.activity_id=a.id AND d.status='approved'
                 AND EXTRACT(year FROM d.perf_date)=EXTRACT(year FROM pt.period_start)::int-1),0) AS past_year_performance
@@ -932,46 +946,18 @@ def performance():
             WHERE pt.period_type=%s AND (a.assigned_to=%s OR a.created_by=%s OR %s=FALSE)
             ORDER BY pt.period_start DESC,a.title LIMIT 500""",
             (period, current_user.id, current_user.id, own_only))
-    year = date.today().year
-    planning_source = q("""SELECT a.id,a.title,p.year,a.unit,a.weight,a.assigned_to,
-            u.full_name AS assigned_to_name,
-            COALESCE(NULLIF(a.past_year_performance,0), (SELECT SUM(d.quantity) FROM daily_performances d
-                WHERE d.activity_id=a.id AND d.status='approved' AND EXTRACT(year FROM d.perf_date)=p.year-1),0) AS past_year_performance,
-            COALESCE((SELECT pt.target FROM period_targets pt WHERE pt.activity_id=a.id AND pt.period_type='monthly'
-                AND EXTRACT(year FROM pt.period_start)=%s ORDER BY pt.period_start LIMIT 1), a.annual_target/12) AS monthly_target,
-            COALESCE((SELECT EXTRACT(month FROM pt.period_start)::int FROM period_targets pt
-                WHERE pt.activity_id=a.id AND pt.period_type='monthly' AND EXTRACT(year FROM pt.period_start)=%s
-                ORDER BY pt.period_start LIMIT 1), EXTRACT(month FROM now())::int) AS monthly_target_month
-        FROM activities a JOIN annual_plans p ON p.id=a.plan_id
-        LEFT JOIN users u ON u.id=a.assigned_to
-        WHERE p.status='approved' AND (a.assigned_to=%s OR a.created_by=%s OR %s=FALSE)
-        ORDER BY a.title""", (year, year, current_user.id, current_user.id, own_only))
     return render_template('performance.html', period=period,
-        acts=q("""SELECT a.id,a.title FROM activities a JOIN annual_plans p ON p.id=a.plan_id
-            WHERE p.status='approved' AND (a.assigned_to=%s OR a.created_by=%s OR %s=FALSE) ORDER BY a.title""", scope),
         annual=q("""SELECT a.id AS activity_id,a.title,p.year,a.annual_target,a.unit,a.weight,
-            COALESCE(SUM(pt.achieved),0) AS total,
-            ROUND(100*COALESCE(SUM(pt.achieved),0)/NULLIF(a.annual_target,0),1) AS pct,
-            COALESCE(NULLIF(a.past_year_performance,0), (SELECT SUM(d.quantity) FROM daily_performances d
-                WHERE d.activity_id=a.id AND d.status='approved'
-                AND EXTRACT(year FROM d.perf_date)=p.year-1),0) AS past_year_performance
+            a.past_year_performance,COALESCE(SUM(pt.achieved),0) AS total,
+            ROUND(100*COALESCE(SUM(pt.achieved),0)/NULLIF(a.annual_target,0),1) AS pct
             FROM activities a JOIN annual_plans p ON p.id=a.plan_id
             LEFT JOIN period_targets pt ON pt.activity_id=a.id AND pt.period_type='monthly'
                 AND EXTRACT(year FROM pt.period_start)=p.year
             WHERE (a.assigned_to=%s OR a.created_by=%s OR %s=FALSE)
-            GROUP BY a.id,a.title,p.year,a.annual_target,a.unit,a.weight
+            GROUP BY a.id,a.title,p.year,a.annual_target,a.unit,a.weight,a.past_year_performance
             ORDER BY p.year DESC,a.title""", scope),
-        period_rows=period_rows, planning_source=planning_source, source_year=year,
-        today=date.today().isoformat(),
-        daily=q("""SELECT d.*,a.title,u.full_name AS who,
-            (SELECT e.path FROM evidences e WHERE e.daily_id=d.id LIMIT 1) AS evidence_path
-            FROM daily_performances d JOIN activities a ON a.id=d.activity_id
-            LEFT JOIN users u ON u.id=d.submitted_by
-            WHERE (a.assigned_to=%s OR a.created_by=%s OR d.submitted_by=%s OR %s=FALSE)
-            ORDER BY d.perf_date DESC,d.id DESC LIMIT 200""", (current_user.id, current_user.id, current_user.id, own_only)),
-        editing=q("""SELECT d.* FROM daily_performances d JOIN activities a ON a.id=d.activity_id
-            WHERE d.id=%s AND (a.assigned_to=%s OR a.created_by=%s OR d.submitted_by=%s OR %s=FALSE)""",
-            (int(request.args['edit']), current_user.id, current_user.id, current_user.id, own_only), one=True) if (request.args.get('edit') or '').isdigit() else None)
+        period_rows=period_rows,
+        editing=next((r for r in period_rows if str(r['id']) == (request.args.get('edit') or '')), None))
 
 @app.route('/approvals', methods=['GET', 'POST'])
 @roles(*ROLES_REVIEW)
@@ -1320,7 +1306,10 @@ def dispatch():
             q("UPDATE dispatches SET status=%s,decided_by=%s,decided_at=now(),comment=%s WHERE id=%s",
               (dec, current_user.id, f.get('comment', ''), d['id']), w=True)
             if dec == 'approved':
-                send_dispatch(d['entity'], d['entity_id'], d['to_office_id'], current_user.id)
+                if d['entity'] == 'performance':
+                    send_dispatch_all(d['entity'], d['entity_id'], d['to_office_id'], current_user.id)
+                else:
+                    send_dispatch(d['entity'], d['entity_id'], d['to_office_id'], current_user.id)
             audit('dispatch_decide', f"{d['id']}:{dec}")
         elif f.get('do') == 'score':
             if current_user.role != R_DIRECTOR:

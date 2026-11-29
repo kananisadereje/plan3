@@ -50,12 +50,17 @@ CREATE TABLE IF NOT EXISTS period_targets(id SERIAL PRIMARY KEY,
  activity_id INT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
  period_type TEXT NOT NULL CHECK(period_type IN('monthly','quarterly','weekly','daily')),
  period_start DATE NOT NULL, target NUMERIC NOT NULL CHECK(target>=0), achieved NUMERIC NOT NULL DEFAULT 0,
- created_by INT REFERENCES users(id),
+ status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN('draft','pending','approved','rejected')),
+ submitted_by INT REFERENCES users(id), created_by INT REFERENCES users(id),
  UNIQUE(activity_id,period_type,period_start));
 ALTER TABLE period_targets DROP CONSTRAINT IF EXISTS period_targets_period_type_check;
 ALTER TABLE period_targets ADD CONSTRAINT period_targets_period_type_check
  CHECK(period_type IN('monthly','quarterly','weekly','daily'));
 ALTER TABLE period_targets ADD COLUMN IF NOT EXISTS achieved NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE period_targets ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'draft';
+ALTER TABLE period_targets DROP CONSTRAINT IF EXISTS period_targets_status_check;
+ALTER TABLE period_targets ADD CONSTRAINT period_targets_status_check CHECK(status IN('draft','pending','approved','rejected'));
+ALTER TABLE period_targets ADD COLUMN IF NOT EXISTS submitted_by INT REFERENCES users(id);
 CREATE TABLE IF NOT EXISTS daily_performances(id SERIAL PRIMARY KEY, activity_id INT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
  perf_date DATE NOT NULL, quantity NUMERIC NOT NULL CHECK(quantity>=0), notes TEXT,
  status TEXT DEFAULT 'pending' CHECK(status IN('pending','approved','rejected','draft')), is_draft BOOLEAN NOT NULL DEFAULT FALSE,

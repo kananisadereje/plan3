@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block c %}
 {% set can_edit = current_user.role in ('user','leader','supervisor','director','admin') %}
-<div class="d-flex justify-content-between align-items-center mb-2"><h1 class="h4 mb-0">{{t.planning}}</h1><div><a class="btn btn-sm btn-g" href="{{url_for('dispatch')}}">{{t.dispatch}}</a> <a class="btn btn-sm btn-outline-dark" href="{{url_for('reports')}}">Reports</a>{% if current_user.role=='admin' %} <a class="btn btn-sm btn-outline-dark" href="{{url_for('users')}}">Admin</a>{% endif %}</div></div>
+<div class="d-flex justify-content-between align-items-center mb-2"><h1 class="h4 mb-0">{{t.planning}}</h1><div><a class="btn btn-sm btn-g" href="{{url_for('dispatch')}}">{{t.dispatch}}</a> <a class="btn btn-sm btn-outline-dark" href="{{url_for('reports')}}">Reports</a></div></div>
 <nav aria-label="Planning periods" class="mb-3">
 	<div class="nav nav-pills gap-2">
 		<a class="nav-link {{'active' if period == 'annual' else 'text-dark'}}" href="{{url_for('planning', period='annual')}}">{{t.annual}}</a>

@@ -9,69 +9,57 @@
 </div></nav>
 
 {% if period == 'annual' %}
+<section class="panel mb-3"><div class="row g-2 align-items-end">
+	<div class="col-md-4"><label class="form-label">{{t.activity}}</label><select id="annualActivity" class="form-select form-select-sm"><option value="">All</option>{% for r in annual %}<option value="{{r.activity_id}}">{{r.title}}</option>{% endfor %}</select></div>
+</div></section>
 <div class="table-responsive"><table class="table table-sm table-bordered mb-0">
-<thead><tr><th>{{t.year}}</th><th>{{t.activity}}</th><th>Annual target</th><th>{{t.achieved}}</th><th>Unit</th><th>Weight</th><th>Past year performance</th><th>%</th></tr></thead><tbody>{% for r in annual %}<tr><td>{{r.year}}</td><td>{{r.title}}</td><td>{{r.annual_target}}</td><td>{{r.total}}</td><td>{{r.unit}}</td><td>{{r.weight}}</td><td>{{r.past_year_performance}}</td><td>{{r.pct or 0}}%</td></tr>{% else %}<tr><td colspan="8" class="text-muted">{{t.empty}}</td></tr>{% endfor %}</tbody>
-</table></div>
+<thead><tr><th>{{t.year}}</th><th>{{t.activity}}</th><th>Annual target</th><th>{{t.achieved}}</th><th>Unit</th><th>Weight</th><th>Past year performance</th><th>%</th></tr></thead><tbody>
+{% for r in annual %}<tr data-activity="{{r.activity_id}}"><td>{{r.year}}</td><td>{{r.title}}</td><td>{{r.annual_target}}</td><td>{{r.total}}</td><td>{{r.unit}}</td><td>{{r.weight}}</td><td>{{r.past_year_performance}}</td><td>{{r.pct or 0}}%</td></tr>{% else %}<tr><td colspan="8" class="text-muted">{{t.empty}}</td></tr>{% endfor %}
+</tbody></table></div>
+<script>(function(){var s=document.getElementById('annualActivity');if(!s)return;s.addEventListener('change',function(){document.querySelectorAll('table tbody tr[data-activity]').forEach(function(tr){tr.hidden=!!s.value&&tr.getAttribute('data-activity')!==s.value;});});})()</script>
 {% else %}
-<form method="post">
-<input type="hidden" name="do" value="achieved"><input type="hidden" name="view" value="{{period}}">
-<div class="table-responsive"><table class="table table-sm table-bordered mb-0">
-<thead><tr>
-{% if period == 'monthly' %}<th>{{t.year}}</th><th>{{t.monthly}}</th>
-{% elif period == 'quarterly' %}<th>{{t.year}}</th><th>{{t.quarterly}}</th>
-{% elif period == 'weekly' %}<th>{{t.weekly}}</th>
-{% else %}<th>{{t.date}}</th>{% endif %}
-<th>{{t.activity}}</th><th>{{t.achieved}}</th><th>{% if period == 'monthly' %}Monthly{% elif period == 'quarterly' %}Quarterly{% elif period == 'weekly' %}Weekly{% else %}Daily{% endif %} target</th><th>Unit</th><th>Weight</th><th>Past year performance</th><th>{{t.assign}}</th></tr></thead><tbody>
-{% for r in period_rows %}<tr>
-{% if period == 'monthly' %}<td>{{r.period_start.year}}</td><td>{{r.period_start.month}}</td>
-{% elif period == 'quarterly' %}<td>{{r.period_start.year}}</td><td>Q{{((r.period_start.month - 1) // 3) + 1}}</td>
-{% else %}<td>{{r.period_start}}</td>{% endif %}
-<td>{{r.title}}</td><td><input type="number" name="achieved_{{r.id}}" value="{{r.achieved}}" min="0" step="any" class="form-control form-control-sm" style="min-width:110px" aria-label="{{t.achieved}}" {{'disabled' if not can_manage(r.assigned_to_id, r.created_by_id) else ''}}></td><td>{{r.target}}</td><td>{{r.unit}}</td><td>{{r.weight}}</td><td>{{r.past_year_performance}}</td><td>{{r.assigned_to or '-'}}</td></tr>{% else %}<tr><td colspan="9" class="text-muted">{{t.empty}}</td></tr>{% endfor %}</tbody>
-</table></div>
-<button class="btn btn-g btn-sm mt-2">{{t.save}} achieved</button>
-</form>
-{% endif %}
-
-{% if period == 'daily' %}
-
-<section class="panel mb-3"><h2 class="h6">New performance entry</h2>
-{% if planning_source %}
-<form method="post" enctype="multipart/form-data" class="row g-2 align-items-end" id="entryForm">
-<input type="hidden" name="do" value="daily">
-{% if editing %}<input type="hidden" name="id" value="{{editing.id}}">{% endif %}
-<div class="col-md-3"><label class="form-label">{{t.activity}}</label><select name="activity_id" id="entryActivity" class="form-select" required>{% for s in planning_source %}<option value="{{s.id}}" data-year="{{s.year}}" data-month="{{s.monthly_target_month}}" data-target="{{s.monthly_target}}" data-unit="{{s.unit}}" data-weight="{{s.weight}}" data-past="{{s.past_year_performance}}" data-assigned="{{s.assigned_to_name or '-'}}" {{'selected' if editing and editing.activity_id==s.id else ''}}>{{s.title}}</option>{% endfor %}</select></div>
+{% set label = 'Monthly' if period == 'monthly' else ('Quarterly' if period == 'quarterly' else ('Weekly' if period == 'weekly' else 'Daily')) %}
+<section class="panel mb-3"><h2 class="h6">{{label}} {{t.performance}}</h2>
+{% if period_rows %}
+<form method="post" class="row g-2 align-items-end" id="entryForm">
+<input type="hidden" name="view" value="{{period}}">
+<input type="hidden" name="activity_id" id="entryActivityId" value="{{editing.activity_id if editing else ''}}">
+<input type="hidden" name="period_start" id="entryPeriodStart" value="{{editing.period_start.strftime('%Y-%m-%d') if editing else ''}}">
+<input type="hidden" name="target" id="entryTargetValue" value="{{editing.target if editing else ''}}">
+<div class="col-md-3"><label class="form-label">{{t.activity}} / {{label}}</label><select name="id" id="entrySelect" class="form-select form-select-sm"><option value="">Select an activity</option>{% for r in period_rows %}{% set pl = r.period_start.strftime('%Y-%m') if period == 'monthly' else ((r.period_start.year ~ ' Q' ~ (((r.period_start.month - 1) // 3) + 1)) if period == 'quarterly' else r.period_start.strftime('%Y-%m-%d')) %}<option value="{{r.id}}" data-activity="{{r.activity_id}}" data-period="{{r.period_start.strftime('%Y-%m-%d')}}" data-period-label="{{pl}}" data-target="{{r.target}}" data-unit="{{r.unit}}" data-weight="{{r.weight}}" data-past="{{r.past_year_performance}}" data-assigned="{{r.assigned_to or '-'}}" data-achieved="{{r.achieved}}" data-editable="{{'1' if r.status in ('draft','rejected') and can_manage(r.assigned_to_id, r.created_by_id) else '0'}}" {{'selected' if editing and editing.id == r.id else ''}}>{{r.title}} · {{pl}}</option>{% endfor %}</select></div>
 <div class="col-md-1"><label class="form-label">{{t.year}}</label><input id="entryYear" class="form-control form-control-sm" readonly></div>
-<div class="col-md-1"><label class="form-label">{{t.monthly}}</label><input id="entryMonth" class="form-control form-control-sm" readonly></div>
-<div class="col-md-2"><label class="form-label">{{t.date}}</label><input name="perf_date" type="date" value="{{editing.perf_date if editing else today}}" class="form-control" required></div>
-<div class="col-md-2"><label class="form-label">{{t.qty}}</label><input name="quantity" type="number" min="0" step="any" value="{{editing.quantity if editing else ''}}" class="form-control" required></div>
-<div class="col-md-2"><label class="form-label">Monthly target</label><input id="entryTarget" class="form-control form-control-sm" readonly></div>
+<div class="col-md-2"><label class="form-label">{{label}} period</label><input id="entryPeriod" class="form-control form-control-sm" readonly></div>
+<div class="col-md-2"><label class="form-label">{{t.achieved}}</label><input name="achieved" id="entryAchieved" type="number" min="0" step="any" value="{{editing.achieved if editing else ''}}" class="form-control form-control-sm" required></div>
+<div class="col-md-2"><label class="form-label">{{label}} target</label><input id="entryTarget" class="form-control form-control-sm" readonly></div>
 <div class="col-md-1"><label class="form-label">Unit</label><input id="entryUnit" class="form-control form-control-sm" readonly></div>
 <div class="col-md-1"><label class="form-label">Weight</label><input id="entryWeight" class="form-control form-control-sm" readonly></div>
 <div class="col-md-2"><label class="form-label">Past year performance</label><input id="entryPast" class="form-control form-control-sm" readonly></div>
 <div class="col-md-2"><label class="form-label">{{t.assign}}</label><input id="entryAssigned" class="form-control form-control-sm" readonly></div>
-<div class="col-md-3"><label class="form-label">{{t.notes}}</label><input name="notes" value="{{(editing.notes or '') if editing else ''}}" class="form-control"></div>
-<div class="col-md-2"><label class="form-label">{{t.evidence}}</label><input type="file" name="evidence" class="form-control"></div>
-<div class="col-md-3 d-flex gap-2 align-items-end"><button name="action" value="draft" class="btn btn-outline-dark">{{t.save}}</button><button name="action" value="submit" class="btn btn-g">Submit</button></div>
+<div class="col-md-3 d-flex gap-2 align-items-end">
+	<button name="do" value="perf_save" class="btn btn-sm btn-outline-dark">{{t.save}}</button>
+	<button name="do" value="perf_submit" class="btn btn-sm btn-g">Submit</button>
+	{% if editing and editing.status in ('draft','rejected') %}<button name="do" value="perf_delete" class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this performance?')">Delete</button>{% endif %}
+</div>
 </form>
 <script>
-(function(){var sel=document.getElementById('entryActivity');if(!sel)return;var ids={year:'entryYear',month:'entryMonth',target:'entryTarget',unit:'entryUnit',weight:'entryWeight',past:'entryPast',assigned:'entryAssigned'};function sync(){var o=sel.options[sel.selectedIndex];if(!o)return;Object.keys(ids).forEach(function(k){document.getElementById(ids[k]).value=o.getAttribute('data-'+k)||''});}sel.addEventListener('change',sync);sync();})()
+(function(){var s=document.getElementById('entrySelect');if(!s)return;var ids={activity:'entryActivityId',period:'entryPeriodStart',target:'entryTargetValue',unit:'entryUnit',weight:'entryWeight',past:'entryPast',assigned:'entryAssigned'};function sync(){var o=s.options[s.selectedIndex];var a=document.getElementById('entryAchieved');if(!o||!o.value){Object.keys(ids).forEach(function(k){document.getElementById(ids[k]).value='';});document.getElementById('entryYear').value='';document.getElementById('entryPeriod').value='';document.getElementById('entryTarget').value='';a.value='';a.disabled=true;document.querySelectorAll('#entryForm button[name="do"]').forEach(function(b){b.disabled=true;});return;}Object.keys(ids).forEach(function(k){document.getElementById(ids[k]).value=o.getAttribute('data-'+k)||'';});document.getElementById('entryYear').value=o.getAttribute('data-period').slice(0,4);document.getElementById('entryPeriod').value=o.getAttribute('data-period-label');document.getElementById('entryTarget').value=o.getAttribute('data-target');a.value=o.getAttribute('data-achieved');var editable=o.getAttribute('data-editable')==='1';a.disabled=!editable;document.querySelectorAll('#entryForm button[name="do"]').forEach(function(b){b.disabled=!editable;});}s.addEventListener('change',sync);sync();})()
 </script>
-{% else %}<p>{{t.empty}}</p>{% endif %}
+{% else %}<p>{{t.empty}}. Add a target under Planning first.</p>{% endif %}
 </section>
 
-<h2 class="h6 mt-4">Daily entries</h2>
+<h2 class="h6 mt-4">{{label}} entries</h2>
 <div class="panel table-responsive"><table class="table table-sm table-bordered mb-0">
-<thead><tr><th>{{t.date}}</th><th>{{t.activity}}</th><th>{{t.qty}}</th><th>{{t.notes}}</th><th>{{t.status}}</th><th>{{t.evidence}}</th><th>Actions</th></tr></thead><tbody>
-{% for d in daily %}<tr><td>{{d.perf_date}}</td><td>{{d.title}}</td><td>{{d.quantity}}</td><td>{{d.notes or '-'}}</td><td>{{d.status}}</td><td>{% if d.evidence_path %}<a href="{{url_for('uploaded_file', name=d.evidence_path)}}">File</a>{% else %}-{% endif %}</td><td class="text-nowrap">
-	{% if d.status != 'approved' %}
-	<a class="btn btn-sm btn-outline-dark" href="{{url_for('performance', period='daily', edit=d.id)}}">Edit</a>
-	{% if d.status in ('draft','rejected') %}<form method="post" class="d-inline"><input type="hidden" name="do" value="daily"><input type="hidden" name="id" value="{{d.id}}"><input type="hidden" name="action" value="submit"><input type="hidden" name="activity_id" value="{{d.activity_id}}"><input type="hidden" name="perf_date" value="{{d.perf_date}}"><input type="hidden" name="quantity" value="{{d.quantity}}"><input type="hidden" name="notes" value="{{d.notes or ''}}"><button class="btn btn-sm btn-g">Submit</button></form>{% endif %}
-	<form method="post" class="d-inline" onsubmit="return confirm('Delete this entry?')">
-		<input type="hidden" name="do" value="daily_delete"><input type="hidden" name="id" value="{{d.id}}">
-		<button class="btn btn-sm btn-outline-danger">Delete</button>
-	</form>
-	{% else %}-{% endif %}
-</td></tr>{% else %}<tr><td colspan="7" class="text-muted">{{t.empty}}</td></tr>{% endfor %}
+<thead><tr><th>{{t.year}}</th><th>{{label}}</th><th>{{t.activity}}</th><th>{{t.achieved}}</th><th>{{label}} target</th><th>Unit</th><th>Weight</th><th>Past year performance</th><th>{{t.assign}}</th><th>{{t.status}}</th><th>Actions</th></tr></thead><tbody>
+{% for r in period_rows %}<tr>
+<td>{{r.period_start.year}}</td>
+<td>{% if period == 'monthly' %}{{r.period_start.month}}{% elif period == 'quarterly' %}Q{{((r.period_start.month - 1) // 3) + 1}}{% else %}{{r.period_start.strftime('%Y-%m-%d')}}{% endif %}</td>
+<td>{{r.title}}</td><td>{{r.achieved}}</td><td>{{r.target}}</td><td>{{r.unit}}</td><td>{{r.weight}}</td><td>{{r.past_year_performance}}</td><td>{{r.assigned_to or '-'}}</td><td>{{r.status}}</td>
+<td class="text-nowrap">{% if r.status in ('draft','rejected') and can_manage(r.assigned_to_id, r.created_by_id) %}
+<a class="btn btn-sm btn-outline-dark" href="{{url_for('performance', period=period, edit=r.id)}}">Edit</a>
+<form method="post" class="d-inline"><input type="hidden" name="do" value="perf_submit"><input type="hidden" name="view" value="{{period}}"><input type="hidden" name="id" value="{{r.id}}"><button class="btn btn-sm btn-g">Submit</button></form>
+<form method="post" class="d-inline" onsubmit="return confirm('Delete this performance?')"><input type="hidden" name="do" value="perf_delete"><input type="hidden" name="view" value="{{period}}"><input type="hidden" name="id" value="{{r.id}}"><button class="btn btn-sm btn-outline-danger">Delete</button></form>
+{% else %}-{% endif %}</td></tr>
+{% else %}<tr><td colspan="11" class="text-muted">{{t.empty}}</td></tr>{% endfor %}
 </tbody></table></div>
 {% endif %}
 {% endblock %}

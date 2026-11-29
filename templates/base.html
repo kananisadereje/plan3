@@ -6,7 +6,7 @@
 .panel{background:#fff;border:1px solid #d8e2dd;border-radius:6px;padding:1.2rem}a:focus-visible,button:focus-visible{outline:3px solid #5fc28f}th{font-weight:600}
 .topbar{background:#fff;border-bottom:1px solid #d8e2dd}.hero{background:linear-gradient(120deg,#163126,#1e6b4a);color:#fff;border-radius:10px;padding:3rem 2rem}.value{min-height:100%}</style></head><body>
 {% if current_user.is_authenticated %}<div class="d-flex"><nav class="side text-white flex-shrink-0 d-none d-md-block"><div class="p-3 fs-5 fw-semibold">2PMSG</div>
-{% set r=current_user.role %}<a href="{{url_for('dashboard')}}">{{t.dashboard}}</a><a href="/planning">{{t.planning}}</a>
+{% set r=current_user.role %}<a href="{{url_for('dashboard')}}">{{t.dashboard}}</a>{% if r!='admin' %}<a href="/planning">{{t.planning}}</a>{% endif %}
 {% if r in ('user','leader','supervisor','director') %}<a href="/performance">{{t.performance}}</a>{% endif %}
 {% if r in ('user','leader','supervisor','director') %}<a href="/workflow">{{t.workflow}}</a>{% endif %}
 <a href="/dispatch">{{t.dispatch}}</a>
